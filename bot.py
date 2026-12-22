@@ -145,6 +145,39 @@ def _allowed_inbound_chat(config: dict, chat, *, reminder_reply: bool = False) -
     return reminder_reply and chat_id.endswith(("@s.whatsapp.net", "@lid"))
 
 
+# Inbound messages older than this are never acted on, whatever delayed them:
+# an outage backlog, a slow reconnect or a history sync.
+MAX_INBOUND_MESSAGE_AGE_SECONDS = 120
+# Quiet period after every (re)connect while WhatsApp flushes queued messages.
+RECONNECT_QUIET_SECONDS = 10
+
+
+def _message_epoch_seconds(raw) -> float:
+    """Return a message timestamp in Unix seconds.
+
+    Neonize encodes ``MessageInfo.Timestamp`` with Go's ``UnixMilli()``;
+    seconds are accepted too so a library change cannot silently disable the
+    freshness check again.
+    """
+    try:
+        value = float(raw or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if value > 1e11:  # milliseconds: a seconds value this large is year 5138+
+        value /= 1000.0
+    return value
+
+
+def _is_fresh_inbound(timestamp: float, *, connected_at: float, now: float,
+                      max_age: float = MAX_INBOUND_MESSAGE_AGE_SECONDS) -> bool:
+    """Only messages sent during the current connection, and recently, count."""
+    if timestamp <= 0:
+        return False
+    if timestamp < connected_at:
+        return False
+    return now - timestamp <= max_age
+
+
 def _allowed_outbound_groups(config: dict) -> set[str]:
     """Return every configured group the bot may deliver to."""
     return _configured_groups(
@@ -368,11 +401,11 @@ def main() -> None:
     )
     install_outbound_policy(client, allowed_outbound_groups)
 
-    # WhatsApp may replay pending/history messages immediately after a
-    # reconnect. Fail closed during startup and ignore anything timestamped
-    # before this process started, so old commands cannot run.
-    startup_timestamp = int(time.time())
-    accept_messages_after = time.monotonic() + 10
+    # WhatsApp delivers everything queued while the bot was offline right
+    # after each (re)connect. Fail closed: accept nothing until connected,
+    # stay quiet briefly after every connect, and only act on messages sent
+    # during the current connection (see _is_fresh_inbound).
+    inbound_gate = {"connected_at": float("inf"), "accept_after": float("inf")}
 
     @client.event(PairStatusEv)
     def on_pair_status(_client: NewClient, event: PairStatusEv):
@@ -505,6 +538,8 @@ def main() -> None:
     @client.event(ConnectedEv)
     def on_connected(_client: NewClient, _event: ConnectedEv):
         log.info("✅ Bot connected to WhatsApp — all features active")
+        inbound_gate["connected_at"] = time.time()
+        inbound_gate["accept_after"] = time.monotonic() + RECONNECT_QUIET_SECONDS
         connection.set_connected(True)
         _set_readiness(readiness_path, True)
         try:
@@ -518,6 +553,7 @@ def main() -> None:
 
     @client.event(DisconnectedEv)
     def on_disconnected(_client: NewClient, event: DisconnectedEv):
+        inbound_gate["connected_at"] = float("inf")
         connection.set_connected(False)
         _set_readiness(readiness_path, False)
         log.warning("WhatsApp connection lost: %s", event)
@@ -525,6 +561,7 @@ def main() -> None:
     def on_connection_failure(_client: NewClient, event):
         # Reconnecting cannot fix these (outdated client version, logged-out
         # or banned session); say so loudly instead of leaving a silent outage.
+        inbound_gate["connected_at"] = float("inf")
         connection.set_connected(False)
         _set_readiness(readiness_path, False)
         log.error("WhatsApp connection failure (%s): %s", type(event).__name__, event)
@@ -780,11 +817,13 @@ def main() -> None:
                     import threading
                     threading.Thread(target=resolve_in_bg, daemon=True).start()
 
-        if time.monotonic() < accept_messages_after:
+        if time.monotonic() < inbound_gate["accept_after"]:
             return
-
-        message_timestamp = int(getattr(info, "Timestamp", 0) or 0)
-        if message_timestamp <= startup_timestamp:
+        if not _is_fresh_inbound(
+            _message_epoch_seconds(getattr(info, "Timestamp", 0)),
+            connected_at=inbound_gate["connected_at"],
+            now=time.time(),
+        ):
             return
 
         try:
@@ -797,11 +836,9 @@ def main() -> None:
                 bool(getattr(source, "IsFromMe", False)),
             )
         except queue.Full:
+            # Never reply here: an overflow means a burst, and answering each
+            # dropped message turns the burst into spam.
             log.warning("message dispatch queue is full; dropping message %s", getattr(info, "ID", ""))
-            try:
-                client.send_message(chat, "⚠️ The bot is busy. Please send that command again in a moment.")
-            except Exception:
-                log.exception("could not report a full dispatch queue")
 
     log.info("Starting WhatsApp bot...")
     log.info("Groups: %s", config["group_ids"] or "(none)")

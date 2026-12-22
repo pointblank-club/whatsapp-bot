@@ -8,10 +8,12 @@ so a Neonize upgrade cannot silently add an unreviewed capability.
 
 from __future__ import annotations
 
+from collections import deque
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import wraps
 import logging
+import os
 import threading
 import time
 
@@ -30,6 +32,68 @@ DESTINATION_METHODS = frozenset({
 
 class OutboundDestinationError(RuntimeError):
     """Raised when a destination-bearing Neonize call leaves bot scope."""
+
+
+class OutboundRateLimitError(RuntimeError):
+    """Raised when an outbound call would exceed the anti-spam send limits."""
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+class OutboundRateLimiter:
+    """Sliding-window caps on outbound WhatsApp calls, per chat and overall.
+
+    This is the last line of defence against spam from any cause -- a replayed
+    backlog, a retry loop, a scheduler bug: once a cap is reached, further
+    calls are refused (never queued for later) until the window has room.
+    """
+
+    def __init__(self, *, per_chat: int, total: int, window_seconds: float = 60.0, clock=time.monotonic):
+        self.per_chat = per_chat
+        self.total = total
+        self.window = window_seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._all: deque[float] = deque()
+        self._by_chat: dict[str, deque[float]] = {}
+
+    def _prune(self, now: float) -> None:
+        cutoff = now - self.window
+        while self._all and self._all[0] <= cutoff:
+            self._all.popleft()
+        for chat in list(self._by_chat):
+            sent = self._by_chat[chat]
+            while sent and sent[0] <= cutoff:
+                sent.popleft()
+            if not sent:
+                del self._by_chat[chat]
+
+    def acquire(self, destinations: list[str]) -> str | None:
+        """Record one call to ``destinations``; return the reason if refused."""
+        with self._lock:
+            now = self._clock()
+            self._prune(now)
+            if len(self._all) >= self.total:
+                return f"more than {self.total} outbound calls in {self.window:.0f}s"
+            for chat in destinations:
+                if len(self._by_chat.get(chat, ())) >= self.per_chat:
+                    return f"more than {self.per_chat} outbound calls to {chat} in {self.window:.0f}s"
+            self._all.append(now)
+            for chat in destinations:
+                self._by_chat.setdefault(chat, deque()).append(now)
+            return None
+
+
+def default_outbound_rate_limiter() -> OutboundRateLimiter:
+    return OutboundRateLimiter(
+        per_chat=_env_int("PBBOT_OUTBOUND_PER_CHAT_PER_MINUTE", 6),
+        total=_env_int("PBBOT_OUTBOUND_TOTAL_PER_MINUTE", 20),
+    )
 
 
 _DIRECT_AUTHORIZATION: ContextVar[dict[str, str]] = ContextVar(
@@ -255,7 +319,7 @@ def _destinations(method: str, args: tuple, kwargs: dict) -> list[object]:
     return []
 
 
-def install_outbound_policy(client, allowed_groups) -> None:
+def install_outbound_policy(client, allowed_groups, rate_limiter: OutboundRateLimiter | None = None) -> None:
     """Guard all exposed destination-bearing methods on one live client.
 
     Direct-user delivery is blocked unless an explicit reminder or reminder
@@ -268,6 +332,7 @@ def install_outbound_policy(client, allowed_groups) -> None:
     groups = {normalize_jid(value) for value in (allowed_groups or set()) if normalize_jid(value)}
     if getattr(client, "_pbbot_outbound_policy_installed", False):
         return
+    limiter = rate_limiter or default_outbound_rate_limiter()
 
     for method in DESTINATION_METHODS:
         original = getattr(client, method, None)
@@ -285,6 +350,10 @@ def install_outbound_policy(client, allowed_groups) -> None:
                 raise OutboundDestinationError(
                     f"outbound {__method} destination is outside configured bot scope: {rendered}"
                 )
+            refused = limiter.acquire([_jid_text(item) for item in destinations])
+            if refused:
+                log.warning("outbound %s refused by rate limit: %s", __method, refused)
+                raise OutboundRateLimitError(f"outbound {__method} refused: {refused}")
             response = __original(*args, **kwargs)
             if __method in {"send_message", "reply_message"}:
                 message_id = str(getattr(response, "ID", "") or "")
