@@ -325,6 +325,8 @@ _EXCLUDED_GROUPS = {
         "stop", "set_passive", "set_proxy_address", "set_force_activate_delivery_receipts",
         "send_app_state", "generate_message_id", "fetch_app_state",
         "request_app_state_recovery", "request_history_sync", "send_peer_message",
+        "mark_not_dirty", "send_media_retry_receipt", "store_lid_pn_mapping",
+        "build_unavailable_message_request",
     ),
     "unsupported or untrusted media/protocol primitives": (
         "build_album_content", "build_audio_message", "build_poll_vote", "build_reply_message",
@@ -332,6 +334,8 @@ _EXCLUDED_GROUPS = {
         "download_media_with_path", "decrypt_poll_vote", "edit_message", "get_message_for_retry",
         "send_album", "send_fb_message", "send_interactive_message", "send_presence", "send_stickerpack",
         "send_chat_presence", "upload",
+        "build_edit", "decrypt_comment", "decrypt_reaction", "delete_media", "encrypt_comment",
+        "encrypt_poll_vote", "encrypt_reaction", "fetch_sticker_pack",
     ),
     "newsletter surface outside this bot's group/task domain": (
         "create_newsletter", "follow_newsletter", "get_newsletter_info",
@@ -345,6 +349,7 @@ _EXCLUDED_GROUPS = {
         "resolve_business_message_link", "resolve_contact_qr_link", "set_default_disappearing_timer",
         "set_privacy_setting",
         "subscribe_presence", "mark_read",
+        "try_fetch_privacy_settings", "get_bot_list_v2", "get_bot_profiles", "get_order_details",
     ),
     "cross-group or protocol-link operations require explicit entity lifecycle design": (
         "get_group_info_from_invite", "join_group_with_invite",
