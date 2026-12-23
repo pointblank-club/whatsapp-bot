@@ -46,43 +46,80 @@ def _env_int(name: str, default: int) -> int:
 
 
 class OutboundRateLimiter:
-    """Sliding-window caps on outbound WhatsApp calls, per chat and overall.
+    """Sliding-window caps on outbound WhatsApp calls, plus a circuit breaker.
 
     This is the last line of defence against spam from any cause -- a replayed
-    backlog, a retry loop, a scheduler bug: once a cap is reached, further
-    calls are refused (never queued for later) until the window has room.
+    backlog, a retry loop, a scheduler bug. Calls are capped per chat and in
+    total over a minute, an hour and a day; a refused call is never queued for
+    later. Hitting the caps repeatedly means something is looping, so the
+    breaker then mutes every outbound call for ``mute_seconds``.
     """
 
-    def __init__(self, *, per_chat: int, total: int, window_seconds: float = 60.0, clock=time.monotonic):
-        self.per_chat = per_chat
-        self.total = total
-        self.window = window_seconds
+    def __init__(
+        self,
+        *,
+        per_chat: dict[float, int],
+        total: dict[float, int],
+        trip_after: int = 5,
+        trip_window: float = 600.0,
+        mute_seconds: float = 1800.0,
+        clock=time.monotonic,
+    ):
+        self.per_chat = dict(per_chat)
+        self.total = dict(total)
+        self.trip_after = trip_after
+        self.trip_window = trip_window
+        self.mute_seconds = mute_seconds
         self._clock = clock
         self._lock = threading.Lock()
+        self._horizon = max([*self.per_chat, *self.total, trip_window])
         self._all: deque[float] = deque()
         self._by_chat: dict[str, deque[float]] = {}
+        self._refusals: deque[float] = deque()
+        self._muted_until = float("-inf")
+
+    @staticmethod
+    def _count_since(sent, cutoff: float) -> int:
+        return sum(1 for stamp in sent if stamp > cutoff)
 
     def _prune(self, now: float) -> None:
-        cutoff = now - self.window
-        while self._all and self._all[0] <= cutoff:
-            self._all.popleft()
-        for chat in list(self._by_chat):
-            sent = self._by_chat[chat]
+        cutoff = now - self._horizon
+        for sent in (self._all, self._refusals, *self._by_chat.values()):
             while sent and sent[0] <= cutoff:
                 sent.popleft()
-            if not sent:
-                del self._by_chat[chat]
+        for chat in [chat for chat, sent in self._by_chat.items() if not sent]:
+            del self._by_chat[chat]
+
+    def _over_cap(self, now: float, destinations: list[str]) -> str | None:
+        for window, limit in sorted(self.total.items()):
+            if self._count_since(self._all, now - window) >= limit:
+                return f"more than {limit} outbound calls in {window:.0f}s"
+        for chat in destinations:
+            sent = self._by_chat.get(chat, ())
+            for window, limit in sorted(self.per_chat.items()):
+                if self._count_since(sent, now - window) >= limit:
+                    return f"more than {limit} outbound calls to {chat} in {window:.0f}s"
+        return None
 
     def acquire(self, destinations: list[str]) -> str | None:
         """Record one call to ``destinations``; return the reason if refused."""
         with self._lock:
             now = self._clock()
             self._prune(now)
-            if len(self._all) >= self.total:
-                return f"more than {self.total} outbound calls in {self.window:.0f}s"
-            for chat in destinations:
-                if len(self._by_chat.get(chat, ())) >= self.per_chat:
-                    return f"more than {self.per_chat} outbound calls to {chat} in {self.window:.0f}s"
+            if now < self._muted_until:
+                return f"outbound muted for {self._muted_until - now:.0f}s more by the spam circuit breaker"
+            reason = self._over_cap(now, destinations)
+            if reason:
+                self._refusals.append(now)
+                if self._count_since(self._refusals, now - self.trip_window) >= self.trip_after:
+                    self._muted_until = now + self.mute_seconds
+                    self._refusals.clear()
+                    log.error(
+                        "spam circuit breaker tripped after %d refused sends in %.0fs; "
+                        "muting all outbound WhatsApp calls for %.0fs",
+                        self.trip_after, self.trip_window, self.mute_seconds,
+                    )
+                return reason
             self._all.append(now)
             for chat in destinations:
                 self._by_chat.setdefault(chat, deque()).append(now)
@@ -91,8 +128,19 @@ class OutboundRateLimiter:
 
 def default_outbound_rate_limiter() -> OutboundRateLimiter:
     return OutboundRateLimiter(
-        per_chat=_env_int("PBBOT_OUTBOUND_PER_CHAT_PER_MINUTE", 6),
-        total=_env_int("PBBOT_OUTBOUND_TOTAL_PER_MINUTE", 20),
+        per_chat={
+            60: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_MINUTE", 3),
+            3600: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_HOUR", 20),
+            86400: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_DAY", 100),
+        },
+        total={
+            60: _env_int("PBBOT_OUTBOUND_TOTAL_PER_MINUTE", 8),
+            3600: _env_int("PBBOT_OUTBOUND_TOTAL_PER_HOUR", 60),
+            86400: _env_int("PBBOT_OUTBOUND_TOTAL_PER_DAY", 300),
+        },
+        trip_after=_env_int("PBBOT_OUTBOUND_BREAKER_REFUSALS", 5),
+        trip_window=_env_int("PBBOT_OUTBOUND_BREAKER_WINDOW_SECONDS", 600),
+        mute_seconds=_env_int("PBBOT_OUTBOUND_BREAKER_MUTE_SECONDS", 1800),
     )
 
 

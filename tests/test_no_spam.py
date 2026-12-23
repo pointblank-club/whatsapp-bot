@@ -60,9 +60,18 @@ class _Clock:
         return self.now
 
 
+def _limiter(clock, *, per_chat=None, total=None, **kwargs):
+    return OutboundRateLimiter(
+        per_chat=per_chat or {60: 2, 3600: 5},
+        total=total or {60: 10, 3600: 50},
+        clock=clock,
+        **kwargs,
+    )
+
+
 def test_rate_limiter_caps_each_chat_and_frees_up_after_the_window():
     clock = _Clock()
-    limiter = OutboundRateLimiter(per_chat=2, total=10, window_seconds=60, clock=clock)
+    limiter = _limiter(clock)
     assert limiter.acquire(["a@g.us"]) is None
     assert limiter.acquire(["a@g.us"]) is None
     assert limiter.acquire(["a@g.us"])  # refused
@@ -73,20 +82,63 @@ def test_rate_limiter_caps_each_chat_and_frees_up_after_the_window():
 
 def test_rate_limiter_caps_total_sends_across_chats():
     clock = _Clock()
-    limiter = OutboundRateLimiter(per_chat=5, total=3, window_seconds=60, clock=clock)
+    limiter = _limiter(clock, per_chat={60: 5}, total={60: 3})
     for chat in ("a@g.us", "b@g.us", "c@g.us"):
         assert limiter.acquire([chat]) is None
     assert limiter.acquire(["d@g.us"])
 
 
+def test_hourly_volume_cap_holds_even_when_sends_are_spread_out():
+    clock = _Clock()
+    limiter = _limiter(clock, trip_after=100)
+    sent = 0
+    for minute in range(60):
+        clock.now = minute * 60
+        if limiter.acquire(["a@g.us"]) is None:
+            sent += 1
+    assert sent == 5
+
+
+def test_daily_total_cap():
+    clock = _Clock()
+    limiter = _limiter(clock, per_chat={60: 100}, total={86400: 4}, trip_after=100)
+    results = []
+    for hour in range(24):
+        clock.now = hour * 3600
+        results.append(limiter.acquire([f"{hour}@g.us"]) is None)
+    assert results.count(True) == 4
+
+
 def test_refused_sends_do_not_consume_budget():
     clock = _Clock()
-    limiter = OutboundRateLimiter(per_chat=1, total=10, window_seconds=60, clock=clock)
+    limiter = _limiter(clock, per_chat={60: 1}, trip_after=100)
     assert limiter.acquire(["a@g.us"]) is None
     for _ in range(5):
         assert limiter.acquire(["a@g.us"])
     clock.now = 61
     assert limiter.acquire(["a@g.us"]) is None
+
+
+def test_circuit_breaker_mutes_everything_after_repeated_refusals():
+    clock = _Clock()
+    limiter = _limiter(clock, per_chat={60: 1}, trip_after=3, trip_window=600, mute_seconds=1800)
+    assert limiter.acquire(["a@g.us"]) is None
+    for _ in range(3):
+        assert limiter.acquire(["a@g.us"])  # third refusal trips the breaker
+    clock.now = 120  # per-chat window is clear again, but the bot stays muted
+    assert "circuit breaker" in limiter.acquire(["b@g.us"])
+    clock.now = 1801
+    assert limiter.acquire(["b@g.us"]) is None
+
+
+def test_occasional_refusals_do_not_trip_the_breaker():
+    clock = _Clock()
+    limiter = _limiter(clock, per_chat={60: 1}, total={60: 10}, trip_after=3, trip_window=600)
+    for step in range(6):
+        clock.now = step * 700  # refusals far apart
+        assert limiter.acquire(["a@g.us"]) is None
+        assert limiter.acquire(["a@g.us"])
+    assert limiter.acquire(["b@g.us"]) is None
 
 
 def test_outbound_policy_refuses_sends_beyond_the_limit_without_delivering():
@@ -98,7 +150,7 @@ def test_outbound_policy_refuses_sends_beyond_the_limit_without_delivering():
             self.calls.append((destination, text))
 
     client = Client()
-    limiter = OutboundRateLimiter(per_chat=3, total=10, window_seconds=60, clock=_Clock())
+    limiter = _limiter(_Clock(), per_chat={60: 3})
     install_outbound_policy(client, {"12345@g.us"}, rate_limiter=limiter)
 
     for index in range(3):
@@ -107,6 +159,14 @@ def test_outbound_policy_refuses_sends_beyond_the_limit_without_delivering():
         client.send_message("12345@g.us", "one too many")
 
     assert len(client.calls) == 3
+
+
+def test_default_limits_are_strict():
+    from features.neonize_policy import default_outbound_rate_limiter
+
+    limiter = default_outbound_rate_limiter()
+    assert limiter.per_chat[60] <= 3 and limiter.total[60] <= 8
+    assert limiter.total[3600] <= 60 and limiter.total[86400] <= 300
 
 
 def test_queue_overflow_never_replies_to_the_chat():
