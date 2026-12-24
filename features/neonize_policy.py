@@ -129,18 +129,18 @@ class OutboundRateLimiter:
 def default_outbound_rate_limiter() -> OutboundRateLimiter:
     return OutboundRateLimiter(
         per_chat={
-            60: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_MINUTE", 3),
-            3600: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_HOUR", 20),
-            86400: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_DAY", 100),
+            60: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_MINUTE", 10),
+            3600: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_HOUR", 60),
+            86400: _env_int("PBBOT_OUTBOUND_PER_CHAT_PER_DAY", 300),
         },
         total={
-            60: _env_int("PBBOT_OUTBOUND_TOTAL_PER_MINUTE", 8),
-            3600: _env_int("PBBOT_OUTBOUND_TOTAL_PER_HOUR", 60),
-            86400: _env_int("PBBOT_OUTBOUND_TOTAL_PER_DAY", 300),
+            60: _env_int("PBBOT_OUTBOUND_TOTAL_PER_MINUTE", 30),
+            3600: _env_int("PBBOT_OUTBOUND_TOTAL_PER_HOUR", 300),
+            86400: _env_int("PBBOT_OUTBOUND_TOTAL_PER_DAY", 2000),
         },
-        trip_after=_env_int("PBBOT_OUTBOUND_BREAKER_REFUSALS", 5),
+        trip_after=_env_int("PBBOT_OUTBOUND_BREAKER_REFUSALS", 20),
         trip_window=_env_int("PBBOT_OUTBOUND_BREAKER_WINDOW_SECONDS", 600),
-        mute_seconds=_env_int("PBBOT_OUTBOUND_BREAKER_MUTE_SECONDS", 1800),
+        mute_seconds=_env_int("PBBOT_OUTBOUND_BREAKER_MUTE_SECONDS", 600),
     )
 
 

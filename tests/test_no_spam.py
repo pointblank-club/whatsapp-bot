@@ -165,8 +165,10 @@ def test_default_limits_are_strict():
     from features.neonize_policy import default_outbound_rate_limiter
 
     limiter = default_outbound_rate_limiter()
-    assert limiter.per_chat[60] <= 3 and limiter.total[60] <= 8
-    assert limiter.total[3600] <= 60 and limiter.total[86400] <= 300
+    # A burst of task commands in one chat (2026-12-24) must fit, a runaway loop must not.
+    assert limiter.per_chat[60] >= 10 and limiter.total[60] <= 30
+    assert limiter.total[3600] <= 300 and limiter.total[86400] <= 2000
+    assert limiter.trip_after >= 20 and limiter.mute_seconds <= 600
 
 
 def test_queue_overflow_never_replies_to_the_chat():
