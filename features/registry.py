@@ -11,6 +11,11 @@ from features.sih import register as register_sih
 log = logging.getLogger(__name__)
 
 
+def _message_id(message: MessageEv) -> str:
+    info = getattr(message, "Info", None)
+    return str(getattr(info, "ID", None) or "unknown")
+
+
 def register_features(client, config: dict) -> Callable:
     """Register features in the existing order and return the dispatcher."""
     from features.natural_language import register as register_natural_language
@@ -47,10 +52,19 @@ def register_features(client, config: dict) -> Callable:
     # handler, so start it after the four existing message features.
     register_incidents(client, config)
 
+    active_count = sum(1 for h in handlers if h)
+    log.debug(
+        "Registered %d feature handlers (natural_language=%s, work=%s)",
+        active_count,
+        bool(natural_language_handler),
+        bool(work_handler),
+    )
+
     def dispatch(message: MessageEv, session_factory=None, client_override=None) -> None:
         # Natural-language messages are translated into a normal command and
         # re-enter this dispatcher. This keeps all existing command ownership,
         # authorization, validation, and auditing in one path.
+        msg_id = _message_id(message)
         active_client = client_override or client
         if session_factory is not None:
             try:
@@ -59,6 +73,7 @@ def register_features(client, config: dict) -> Callable:
                 pass
         try:
             if natural_language_handler and natural_language_handler(active_client, message, dispatch):
+                log.debug("Message %s handled by natural_language; stopping dispatch", msg_id)
                 return
         except Exception:
             log.exception("natural-language handler failed")
@@ -68,7 +83,9 @@ def register_features(client, config: dict) -> Callable:
         try:
             if work_handler and work_handler(active_client, message):
                 if session_factory is not None and getattr(session_factory, "failed", False):
+                    log.debug("Message %s handled by work (session failed); stopping dispatch", msg_id)
                     return
+                log.debug("Message %s handled by work; stopping dispatch", msg_id)
                 return
         except Exception:
             if session_factory is not None and hasattr(session_factory, "mark_failed"):
@@ -77,14 +94,15 @@ def register_features(client, config: dict) -> Callable:
         for handler in handlers:
             if not handler:
                 continue
+            handler_name = getattr(handler, "__module__", repr(handler))
             # One failing feature must not silence the features registered
             # after it, and the failure has to be visible in the logs.
             try:
+                log.debug("Dispatching message %s to %s", msg_id, handler_name)
                 handler(active_client, message)
             except Exception:
                 if session_factory is not None and hasattr(session_factory, "mark_failed"):
                     session_factory.mark_failed()
-                log.exception("feature handler %s failed",
-                              getattr(handler, "__module__", handler))
+                log.exception("feature handler %s failed", handler_name)
 
     return dispatch
