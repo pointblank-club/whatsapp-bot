@@ -162,7 +162,7 @@ def _phone_for_jid(client, jid: str) -> str:
             if phone.endswith("@s.whatsapp.net"):
                 return phone
         except Exception:
-            pass
+            log.debug("Could not resolve LID %s via Neonize", normalized, exc_info=True)
     return ""
 
 
@@ -176,6 +176,7 @@ def _neonize_jid(jid: str):
         from neonize.utils import build_jid
         return build_jid(user, server)
     except Exception:
+        log.debug("Could not build Neonize JID for %s", normalized, exc_info=True)
         return normalized
 
 
@@ -238,7 +239,7 @@ def _get_display_name_map(client, chat, jids) -> dict[str, str]:
                             if normalize_jid(client.get_pn_from_lid(_neonize_jid(wanted_jid))) == phone_jid:
                                 phone_by_jid[wanted_jid] = phone_jid
                         except Exception:
-                            pass
+                            log.debug("Could not resolve participant LID %s", wanted_jid, exc_info=True)
     except Exception as exc:
         log.info("Group participant name lookup failed: %s", exc)
 
@@ -264,6 +265,7 @@ def _get_display_name_map(client, chat, jids) -> dict[str, str]:
                         names[jid] = name
                         break
                 except Exception:
+                    log.debug("Could not resolve display name for %s", jid, exc_info=True)
                     continue
         unresolved = [jid for jid in wanted if jid not in names]
         if not unresolved:
@@ -379,7 +381,7 @@ def _phone_jid_for_mention(client, chat, jid: str) -> str:
             if phone:
                 return f"{phone}@s.whatsapp.net"
     except Exception:
-        pass
+        log.debug("Could not resolve phone number for %s", normalized, exc_info=True)
     return normalized
 
 
@@ -488,7 +490,7 @@ def _send(client, chat, text: str, mention_jids: list[str] | None = None) -> Non
                 if lid.endswith("@lid"):
                     resolved_jid = lid
             except Exception:
-                pass
+                log.debug("Could not reverse-resolve LID for %s", normalized, exc_info=True)
 
         if resolved_jid not in resolved_mentions:
             resolved_mentions.append(resolved_jid)
@@ -1135,6 +1137,7 @@ def handle(client, message, session_factory, *, reminder_group_jid: str | None =
                     })
                 _send(client, chat, f"✅ Removed {len(removed)} assignment(s)." if removed else "📭 Assignment not found.")
         except Exception as exc:
+            log.exception("Failed to handle work command %s", command)
             _mark_transaction_failed(session_factory)
             _send(client, chat, f"⚠️ {public_error(exc, 'I could not update that task.')}")
         return True
@@ -1178,6 +1181,7 @@ def handle(client, message, session_factory, *, reminder_group_jid: str | None =
                 record_undo(session_factory, sender, "barrier", {})
                 _send(client, chat, f"✅ Task `{task.id}` updated.")
         except Exception as exc:
+            log.exception("Failed to handle task command %s", command)
             _mark_transaction_failed(session_factory)
             _send(client, chat, f"⚠️ {public_error(exc, 'I could not update that event.')}")
         return True
@@ -1221,6 +1225,7 @@ def handle(client, message, session_factory, *, reminder_group_jid: str | None =
                 record_undo(session_factory, sender, "barrier", {})
                 _send(client, chat, f"🗑️ Event `{args.strip()}` deleted.")
         except Exception as exc:
+            log.exception("Failed to handle event command %s", command)
             _mark_transaction_failed(session_factory)
             _send(client, chat, f"⚠️ {public_error(exc, 'I could not complete that event request.')}")
         return True
@@ -1243,6 +1248,7 @@ def handle(client, message, session_factory, *, reminder_group_jid: str | None =
                 record_undo(session_factory, sender, "barrier", {})
                 _send(client, chat, f"✅ Event `{parts[0]}` lifecycle set to `{parts[1].lower()}`.")
             except Exception as exc:
+                log.exception("Failed to update event status for command %s", command)
                 _mark_transaction_failed(session_factory)
                 _send(client, chat, f"⚠️ {public_error(exc, 'I could not update that status.')}")
             return True

@@ -18,6 +18,9 @@ from typing import Callable
 
 from db.auth import get_active_admin_jids, normalize_jid
 from db.subgroup_store import SubgroupStore
+import logging
+
+log = logging.getLogger(__name__)
 
 
 def _positive_action_present(text: str, verbs: tuple[str, ...]) -> bool:
@@ -436,6 +439,7 @@ def resolve_target(
         else:
             members = []
     except Exception:
+        log.exception("Failed to resolve audience from runtime data")
         return TargetResolution(error="I couldn't resolve that audience from runtime data.")
 
     # A bot can be an explicit assignee, but it must never re-enter broad

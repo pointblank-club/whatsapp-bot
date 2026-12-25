@@ -174,7 +174,7 @@ def _resolve_lid_to_pn(client: "NewClient", jid: str) -> str:
         if cached != normalized and cached.endswith("@s.whatsapp.net"):
             return cached
     except Exception:
-        pass
+        log.debug("Could not look up cached canonical JID for %s", normalized, exc_info=True)
     resolver = getattr(client, "get_pn_from_lid", None)
     if callable(resolver):
         try:
@@ -187,7 +187,7 @@ def _resolve_lid_to_pn(client: "NewClient", jid: str) -> str:
                     from db.work_store import _JID_ALIASES
                     _JID_ALIASES[user_part] = jid_user(phone)
                 except Exception:
-                    pass
+                    log.debug("Could not cache JID alias for %s", user_part, exc_info=True)
                 return phone
         except Exception:
             log.debug("Could not resolve LID %s through Neonize", normalized, exc_info=True)
@@ -204,7 +204,7 @@ def _resolve_pn_to_lid(client: "NewClient", jid: str) -> str:
         if cached != normalized and cached.endswith("@lid"):
             return cached
     except Exception:
-        pass
+        log.debug("Could not look up cached LID for %s", normalized, exc_info=True)
     resolver = getattr(client, "get_lid_from_pn", None)
     if callable(resolver):
         try:
@@ -217,7 +217,7 @@ def _resolve_pn_to_lid(client: "NewClient", jid: str) -> str:
                     from db.work_store import _JID_ALIASES
                     _JID_ALIASES[jid_user(lid)] = user_part
                 except Exception:
-                    pass
+                    log.debug("Could not cache reverse JID alias for %s", user_part, exc_info=True)
                 return lid
         except Exception:
             log.debug("Could not reverse-resolve phone %s through Neonize", normalized, exc_info=True)

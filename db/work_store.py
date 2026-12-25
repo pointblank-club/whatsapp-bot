@@ -14,6 +14,9 @@ from sqlalchemy.orm import Session
 from .auth import alias_user_parts, canonical_jid, jid_user, normalize_jid
 from .models import Assignment, Event, ProgressRevision, Task, User
 from .schema_store import validate_submission
+import logging
+
+log = logging.getLogger(__name__)
 
 PROGRESS_STATUSES = frozenset({"pending", "in_progress", "completed", "cancelled"})
 TASK_LIFECYCLE_TO_PROGRESS = {
@@ -54,7 +57,7 @@ def load_persistent_aliases(session_factory: Callable[[], Session]) -> None:
                     session.commit()
                 _ALIASES_FILE.unlink(missing_ok=True)
         except Exception:
-            pass
+            log.debug("Could not migrate legacy JID aliases file", exc_info=True)
 
 
 def save_persistent_alias(session_factory: Callable[[], Session], lid: str, phone: str) -> None:
@@ -66,7 +69,7 @@ def save_persistent_alias(session_factory: Callable[[], Session], lid: str, phon
                 session.add(JidAlias(lid=lid, phone=phone))
                 session.commit()
     except Exception:
-        pass
+        log.debug("Could not persist JID alias %s", lid, exc_info=True)
 
 
 def normalize_reference(reference: str) -> str:
@@ -172,7 +175,7 @@ class WorkStore:
                     _JID_ALIASES[lid_u] = phone_u
                     save_persistent_alias(self.session_factory, lid_u, phone_u)
             except Exception:
-                pass
+                log.debug("Could not migrate JID alias", exc_info=True)
         return migrated
 
     @staticmethod
