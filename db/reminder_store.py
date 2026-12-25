@@ -35,6 +35,7 @@ def _make_neonize_jid(jid_str: str) -> Any:
         from neonize.utils import build_jid
         return build_jid(u, s)
     except Exception:
+        log.debug("Failed to build neonize JID for %s; falling back to string", norm, exc_info=True)
         return norm
 
 
