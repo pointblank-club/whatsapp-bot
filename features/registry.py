@@ -2,13 +2,54 @@
 
 from __future__ import annotations
 
+import copy
 import logging
+import re
+from types import SimpleNamespace
 from typing import Callable
 
 from neonize.events import MessageEv
 from features.sih import register as register_sih
+from features.subgroups import _get_text, _unwrap_message
 
 log = logging.getLogger(__name__)
+
+
+MAX_COMMANDS = 5
+COMMAND_LINE = re.compile(r"^\s*![a-z][\w-]*(?=\s|$)", re.IGNORECASE)
+
+
+def split_commands(body: str) -> list[str]:
+    """A line starting with !word begins a new command; other lines stay with it."""
+    if not body.startswith("!"):
+        return [body]
+    blocks: list[list[str]] = []
+    for line in body.splitlines():
+        if not blocks or COMMAND_LINE.match(line):
+            blocks.append([line.strip()])
+        else:
+            blocks[-1].append(line)
+    return ["\n".join(block).strip() for block in blocks]
+
+
+def _single_command(message, command: str):
+    """Copy of the message holding one command and only that command's mentions."""
+    clone = SimpleNamespace(Info=message.Info, Message=copy.deepcopy(message.Message))
+    msg = _unwrap_message(clone)
+    if msg.HasField("extendedTextMessage"):
+        part = msg.extendedTextMessage
+        part.text = command
+    elif msg.HasField("imageMessage"):
+        part = msg.imageMessage
+        part.caption = command
+    else:
+        msg.conversation = command
+        return clone
+    mentioned = part.contextInfo.mentionedJID
+    kept = [j for j in mentioned if re.search(rf"@{j.split('@')[0]}(?!\d)", command)]
+    del mentioned[:]
+    mentioned.extend(kept)
+    return clone
 
 
 def register_features(client, config: dict) -> Callable:
@@ -52,6 +93,17 @@ def register_features(client, config: dict) -> Callable:
         # re-enter this dispatcher. This keeps all existing command ownership,
         # authorization, validation, and auditing in one path.
         active_client = client_override or client
+        commands = split_commands(_get_text(message))
+        if len(commands) > 1:
+            if len(commands) > MAX_COMMANDS:
+                active_client.send_message(
+                    message.Info.MessageSource.Chat,
+                    f"⚠️ Send at most {MAX_COMMANDS} commands in one message.",
+                )
+                return
+            for command in commands:
+                dispatch(_single_command(message, command), session_factory, client_override)
+            return
         if session_factory is not None:
             try:
                 message._pbbot_session_factory = session_factory
