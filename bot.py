@@ -59,6 +59,7 @@ logging.basicConfig(
     level=_resolve_log_level(),
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
+    force=True,
 )
 
 # Keep noisy third-party libraries from flooding the terminal in DEBUG mode
