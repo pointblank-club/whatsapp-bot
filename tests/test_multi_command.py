@@ -9,6 +9,18 @@ def test_each_command_line_is_split():
     assert split_commands("!tasks\n!my") == ["!tasks", "!my"]
 
 
+def test_five_commands_in_one_message():
+    message = "!add-task A\n!add-task B\n!tasks\n!my\n!help"
+
+    assert split_commands(message) == [
+        "!add-task A",
+        "!add-task B",
+        "!tasks",
+        "!my",
+        "!help",
+    ]
+
+
 def test_card_fields_stay_together():
     assert split_commands("!card talk\nAsha\n!my") == ["!card talk\nAsha", "!my"]
 
