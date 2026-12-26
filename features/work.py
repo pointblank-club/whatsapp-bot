@@ -1137,7 +1137,7 @@ def handle(client, message, session_factory, *, reminder_group_jid: str | None =
                     })
                 _send(client, chat, f"✅ Removed {len(removed)} assignment(s)." if removed else "📭 Assignment not found.")
         except Exception as exc:
-            log.exception("Failed to handle work command %s", command)
+            log.debug("Failed to handle work command %s: %s", command, exc)
             _mark_transaction_failed(session_factory)
             _send(client, chat, f"⚠️ {public_error(exc, 'I could not update that task.')}")
         return True
@@ -1181,7 +1181,7 @@ def handle(client, message, session_factory, *, reminder_group_jid: str | None =
                 record_undo(session_factory, sender, "barrier", {})
                 _send(client, chat, f"✅ Task `{task.id}` updated.")
         except Exception as exc:
-            log.exception("Failed to handle task command %s", command)
+            log.debug("Failed to handle task command %s: %s", command, exc)
             _mark_transaction_failed(session_factory)
             _send(client, chat, f"⚠️ {public_error(exc, 'I could not update that event.')}")
         return True
@@ -1225,7 +1225,7 @@ def handle(client, message, session_factory, *, reminder_group_jid: str | None =
                 record_undo(session_factory, sender, "barrier", {})
                 _send(client, chat, f"🗑️ Event `{args.strip()}` deleted.")
         except Exception as exc:
-            log.exception("Failed to handle event command %s", command)
+            log.debug("Failed to handle event command %s: %s", command, exc)
             _mark_transaction_failed(session_factory)
             _send(client, chat, f"⚠️ {public_error(exc, 'I could not complete that event request.')}")
         return True
@@ -1248,7 +1248,7 @@ def handle(client, message, session_factory, *, reminder_group_jid: str | None =
                 record_undo(session_factory, sender, "barrier", {})
                 _send(client, chat, f"✅ Event `{parts[0]}` lifecycle set to `{parts[1].lower()}`.")
             except Exception as exc:
-                log.exception("Failed to update event status for command %s", command)
+                log.debug("Failed to update event status for command %s: %s", command, exc)
                 _mark_transaction_failed(session_factory)
                 _send(client, chat, f"⚠️ {public_error(exc, 'I could not update that status.')}")
             return True

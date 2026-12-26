@@ -793,14 +793,17 @@ def main() -> None:
     def on_message(_client: NewClient, message: MessageEv):
         info = getattr(message, "Info", None)
         if not info:
+            log.debug("Ignoring inbound event: missing message info")
             return
         
         # Dynamically register incoming LID senders to the alias registry
         # so overview() can find their phone-based assignments.
         source = getattr(info, "MessageSource", None)
         if source is None:
+            log.debug("Ignoring inbound event: missing MessageSource")
             return
         if getattr(source, "IsFromMe", False):
+            log.debug("Ignoring inbound message: IsFromMe=True")
             return
 
         chat = getattr(source, "Chat", None)
