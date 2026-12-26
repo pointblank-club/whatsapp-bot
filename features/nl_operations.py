@@ -113,7 +113,7 @@ def _get_display_name_map(client, chat, jids):
                             names[jid] = name
     except Exception:
         # Name lookup must never break the actual operation.
-        pass
+        log.debug("Failed to look up group participant display names", exc_info=True)
 
     unresolved = [jid for jid in wanted if jid not in names]
     for method_name in ("get_contact", "get_contact_info"):
@@ -132,7 +132,7 @@ def _get_display_name_map(client, chat, jids):
                         names[jid] = name
                         break
                 except Exception:
-                    pass
+                    log.debug("Failed to look up display name via %s for %s", method_name, candidate, exc_info=True)
         unresolved = [jid for jid in wanted if jid not in names]
         if not unresolved:
             break
@@ -155,7 +155,7 @@ def _get_display_name_map(client, chat, jids):
                     if jid == returned or phone_by_jid.get(jid) == returned:
                         names[jid] = name
         except Exception:
-            pass
+            log.debug("Failed to look up display names via get_user_info", exc_info=True)
 
     return names
 
@@ -323,6 +323,7 @@ def execute_whatsapp_reply(client, message, intent: dict, factory) -> dict | Non
     try:
         client.reply_message(text, message)
     except Exception:
+        log.debug("reply_message failed for chat %s; falling back to send_message", _jid_text(chat), exc_info=True)
         client.send_message(chat, text)
     return {"replied": True, "chat": _jid_text(chat), "text": text}
 
@@ -1375,7 +1376,7 @@ def execute_work_read(
         if bot_jid:
             _self_jids.add(normalize_jid(bot_jid))
     except Exception:
-        pass
+        log.debug("Failed to resolve bot self JID via get_me()", exc_info=True)
         
     visible_mentions = []
     for _jid in _get_mentioned_jids(message):
@@ -1397,7 +1398,7 @@ def execute_work_read(
             if lid != jid:
                 aliases.append(lid)
         except Exception:
-            pass
+            log.debug("Failed to resolve LID/phone aliases for %s", jid, exc_info=True)
         return aliases
 
     try:
@@ -1643,7 +1644,7 @@ def execute_work_creation(
                     if reference and reference.startswith("event "):
                         resolved_event_id = int(reference.split(" ", 1)[1])
                 except Exception:
-                    pass
+                    log.debug("Failed to resolve parent event reference %r", raw_event, exc_info=True)
             if resolved_event_id is None or not EventStore(factory).get_event(resolved_event_id):
                 return _failed_operation("work.create_task could not resolve argument event")
 

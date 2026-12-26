@@ -239,6 +239,7 @@ def trigger_remote_scrape(trigger_url: str, secret: str) -> dict[str, Any]:
     try:
         body = response.json()
     except Exception:
+        log.debug("Failed to parse JSON from SIH scraper %s; using default ok body", url, exc_info=True)
         body = {"status": "ok"}
     if not isinstance(body, dict):
         body = {"status": "ok"}

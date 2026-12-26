@@ -238,6 +238,7 @@ def _quoted_stanza_id(message) -> str:
                         if stanza_id:
                             return stanza_id
             except Exception:
+                log.debug("Failed to inspect message fields for quoted stanza ID", exc_info=True)
                 return ""
 
         for name in (
@@ -496,6 +497,7 @@ def audit_neonize_surface(client_type=None) -> dict[str, list[str]]:
             if callable(getattr(client_type, name)):
                 public.add(name)
         except Exception:
+            log.debug("Failed to inspect Neonize client attribute %s", name, exc_info=True)
             continue
     classified = set(EXPOSED_NEONIZE_METHODS) | set(EXCLUDED_NEONIZE_METHODS)
     return {

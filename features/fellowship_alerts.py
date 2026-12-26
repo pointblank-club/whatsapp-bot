@@ -38,6 +38,7 @@ def _build_chat_jid(value: str):
         user, server = normalized.split("@", 1)
         return build_jid(user, server)
     except Exception:
+        log.debug("Failed to build neonize JID for %s; falling back to string", value, exc_info=True)
         return value
 
 def _format_alert(payload: dict) -> str:

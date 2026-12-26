@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import copy_context
+import logging
+
+log = logging.getLogger(__name__)
 
 
 class TransactionDeliveryError(RuntimeError):
@@ -84,6 +87,7 @@ class TransactionClient:
             try:
                 context.run(self._client.send_message, *args, **kwargs)
             except Exception as exc:
+                log.exception("Failed to deliver queued transaction message")
                 failures.append(exc)
         if failures:
             raise TransactionDeliveryError(failures)

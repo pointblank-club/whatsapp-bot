@@ -38,14 +38,35 @@ from db.migration import migrate_legacy_json, migrate_unified_work, upgrade_unif
 from features import fellowship_alerts
 from features.registry import register_features
 
+load_dotenv()
+
+_LOG_LEVELS = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARNING": logging.WARNING,
+    "ERROR": logging.ERROR,
+    "CRITICAL": logging.CRITICAL,
+}
+
+
+def _resolve_log_level(raw: str | None = None) -> int:
+    """Resolve LOG_LEVEL env value safely, defaulting to INFO."""
+    value = (os.getenv("LOG_LEVEL", "INFO") if raw is None else raw).strip().upper()
+    return _LOG_LEVELS.get(value, logging.INFO)
+
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=_resolve_log_level(),
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
+    force=True,
 )
-log = logging.getLogger("bot")
 
-load_dotenv()
+# Keep noisy third-party libraries from flooding the terminal in DEBUG mode
+for _noisy_lib in ("neonize", "httpx", "httpcore", "urllib3"):
+    logging.getLogger(_noisy_lib).setLevel(logging.WARNING)
+
+log = logging.getLogger("bot")
 
 
 def _parse_group_ids(*env_keys: str) -> set[str]:
@@ -706,6 +727,7 @@ def main() -> None:
                     )
                     continue
                 if not claim:
+                    log.debug("skipping already-claimed message id=%s chat=%s", queued_id, queued_chat_jid)
                     continue
                 try:
                     with allow_reminder_reply(queued_message), allow_reply_to_source_chat(queued_message):
@@ -771,14 +793,17 @@ def main() -> None:
     def on_message(_client: NewClient, message: MessageEv):
         info = getattr(message, "Info", None)
         if not info:
+            log.debug("Ignoring inbound event: missing message info")
             return
         
         # Dynamically register incoming LID senders to the alias registry
         # so overview() can find their phone-based assignments.
         source = getattr(info, "MessageSource", None)
         if source is None:
+            log.debug("Ignoring inbound event: missing MessageSource")
             return
         if getattr(source, "IsFromMe", False):
+            log.debug("Ignoring inbound message: IsFromMe=True")
             return
 
         chat = getattr(source, "Chat", None)
@@ -787,6 +812,7 @@ def main() -> None:
             chat,
             reminder_reply=is_reminder_reply(message),
         ):
+            log.debug("ignoring message from disallowed chat=%s id=%s", _jid_string(chat), getattr(info, "ID", ""))
             return
 
         sender_str = getattr(source, "Sender", None)
@@ -818,12 +844,14 @@ def main() -> None:
                     threading.Thread(target=resolve_in_bg, daemon=True).start()
 
         if time.monotonic() < inbound_gate["accept_after"]:
+            log.debug("ignoring message during reconnect quiet period id=%s", getattr(info, "ID", ""))
             return
         if not _is_fresh_inbound(
             _message_epoch_seconds(getattr(info, "Timestamp", 0)),
             connected_at=inbound_gate["connected_at"],
             now=time.time(),
         ):
+            log.debug("ignoring stale inbound message id=%s ts=%s", getattr(info, "ID", ""), getattr(info, "Timestamp", 0))
             return
 
         try:
@@ -845,6 +873,7 @@ def main() -> None:
     log.info("Media group: %s", config["media_group_id"] or "(not set)")
     log.info("Incident group: %s", config["incident_group_id"] or "(not set)")
     log.info("Fellowship alert group: %s",config["fellowship_alert_group_id"] or "(not set)",)
+    log.info("Log level: %s", logging.getLevelName(logging.getLogger().level))
     try:
         retry_delay = float(os.getenv("WHATSAPP_CONNECT_RETRY_SECONDS", "5"))
     except ValueError:

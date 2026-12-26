@@ -3462,7 +3462,7 @@ def register(client, config: dict) -> Callable:
                 from db.auth import authorize as _auth
                 _auth(config["db_session_factory"], sender_jid, "nl.identify", push_name=push_name)
             except Exception:
-                pass
+                log.debug("Failed to record push name for %s", sender_jid, exc_info=True)
         explicit_self_target = bool(
             ME_ALIAS_RE.search(body) or EXPLICIT_SELF_TARGET_RE.search(body)
         )
