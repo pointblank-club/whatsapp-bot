@@ -2,6 +2,10 @@
 
 A fully-featured WhatsApp bot built with Python, [Neonize](https://github.com/krypton-byte/neonize), and PostgreSQL. It incorporates natural language processing (using Mistral/Gemini LLMs) to handle complex workloads including task management, media handling, alerts, group administration, and community engagement.
 
+## Documentation
+- [Overview](docs/overview.md): how the code works
+- [Deployment](docs/deployment.md): how it is deployed
+
 ## Features & Bot Commands
 
 PBBot boasts a wide array of modular functions that can be invoked via specific text commands or naturally by tagging the bot (e.g. `@bot show my pending work`). A comprehensive list of modules can be fetched in-chat via the `!help` command. 
