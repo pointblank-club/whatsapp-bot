@@ -65,13 +65,17 @@ def _format(row: dict, display_names: dict[str, str] | None = None) -> str:
     ident = row.get("event_id") if typ == "event" else row.get("task_id")
     raw_jid = normalize_jid(row.get("user_jid")) if row.get("user_jid") else ""
     child_jids = [normalize_jid(jid) for jid in row.get("child_task_assignees", []) if jid]
-    # Keep a JID-backed token in the text.  _send resolves it to the current
-    # WhatsApp contact name and attaches a real mention to the message.
+    names = display_names or {}
+    
     if raw_jid:
-        who = f" @{jid_user(raw_jid)}"
+        label = public_text(names.get(raw_jid) or jid_user(raw_jid), limit=80)
+        who = f" @{label}"
         progress = row.get("status") or "unassigned"
     elif child_jids:
-        labels = ", ".join(f"@+{jid_user(jid)}" for jid in child_jids)
+        labels = ", ".join(
+            f"@{public_text(names.get(jid) or jid_user(jid), limit=80)}"
+            for jid in child_jids
+        )
         who = f" | tasks assigned to {labels}"
         progress = "task-assigned"
     else:
