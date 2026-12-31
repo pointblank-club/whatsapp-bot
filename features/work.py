@@ -66,14 +66,14 @@ def _format(row: dict, display_names: dict[str, str] | None = None) -> str:
     raw_jid = normalize_jid(row.get("user_jid")) if row.get("user_jid") else ""
     child_jids = [normalize_jid(jid) for jid in row.get("child_task_assignees", []) if jid]
     names = display_names or {}
-    
+
     if raw_jid:
         label = public_text(names.get(raw_jid) or jid_user(raw_jid), limit=80)
-        who = f" @{label}"
+        who = f" {label}"
         progress = row.get("status") or "unassigned"
     elif child_jids:
         labels = ", ".join(
-            f"@{public_text(names.get(jid) or jid_user(jid), limit=80)}"
+            public_text(names.get(jid) or jid_user(jid), limit=80)
             for jid in child_jids
         )
         who = f" | tasks assigned to {labels}"
