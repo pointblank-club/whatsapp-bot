@@ -65,13 +65,17 @@ def _format(row: dict, display_names: dict[str, str] | None = None) -> str:
     ident = row.get("event_id") if typ == "event" else row.get("task_id")
     raw_jid = normalize_jid(row.get("user_jid")) if row.get("user_jid") else ""
     child_jids = [normalize_jid(jid) for jid in row.get("child_task_assignees", []) if jid]
-    # Keep a JID-backed token in the text.  _send resolves it to the current
-    # WhatsApp contact name and attaches a real mention to the message.
+    names = display_names or {}
+
     if raw_jid:
-        who = f" @{jid_user(raw_jid)}"
+        label = public_text(names.get(raw_jid) or jid_user(raw_jid), limit=80)
+        who = f" {label}"
         progress = row.get("status") or "unassigned"
     elif child_jids:
-        labels = ", ".join(f"@+{jid_user(jid)}" for jid in child_jids)
+        labels = ", ".join(
+            public_text(names.get(jid) or jid_user(jid), limit=80)
+            for jid in child_jids
+        )
         who = f" | tasks assigned to {labels}"
         progress = "task-assigned"
     else:
@@ -127,6 +131,7 @@ def _object_name(obj, _depth: int = 0) -> str:
         "PushName",
         "Pushname",
         "FullName",
+        "FirstName",
         "Name",
         "Notify",
         "VerifiedName",
@@ -246,9 +251,16 @@ def _get_display_name_map(client, chat, jids) -> dict[str, str]:
     # 2. Try contact APIs exposed by the installed Neonize version.
     # ------------------------------------------------------------
     unresolved = [jid for jid in wanted if jid not in names]
-    contact_methods = ("get_contact", "get_contact_info")
-    for method_name in contact_methods:
-        method = getattr(client, method_name, None)
+    # Neonize 0.13: contact lookup lives on client.contact.get_contact()
+    # (ContactInfo{FullName, PushName, ...}), not on the client itself.
+    contact_store = getattr(client, "contact", None)
+    contact_methods = (
+        getattr(client, "get_contact", None),
+        getattr(client, "get_contact_info", None),
+        getattr(contact_store, "get_contact", None),
+        getattr(contact_store, "get_contact_info", None),
+    )
+    for method in contact_methods:
         if not callable(method):
             continue
         for jid in list(unresolved):
