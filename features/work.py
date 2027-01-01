@@ -131,6 +131,7 @@ def _object_name(obj, _depth: int = 0) -> str:
         "PushName",
         "Pushname",
         "FullName",
+        "FirstName",
         "Name",
         "Notify",
         "VerifiedName",
@@ -250,9 +251,16 @@ def _get_display_name_map(client, chat, jids) -> dict[str, str]:
     # 2. Try contact APIs exposed by the installed Neonize version.
     # ------------------------------------------------------------
     unresolved = [jid for jid in wanted if jid not in names]
-    contact_methods = ("get_contact", "get_contact_info")
-    for method_name in contact_methods:
-        method = getattr(client, method_name, None)
+    # Neonize 0.13: contact lookup lives on client.contact.get_contact()
+    # (ContactInfo{FullName, PushName, ...}), not on the client itself.
+    contact_store = getattr(client, "contact", None)
+    contact_methods = (
+        getattr(client, "get_contact", None),
+        getattr(client, "get_contact_info", None),
+        getattr(contact_store, "get_contact", None),
+        getattr(contact_store, "get_contact_info", None),
+    )
+    for method in contact_methods:
         if not callable(method):
             continue
         for jid in list(unresolved):
