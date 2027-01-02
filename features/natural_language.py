@@ -2878,6 +2878,7 @@ class MistralCommandTranslator:
         mentioned_jids: list[str],
         knowledge_context: str = "",
         attachment_context: str = "",
+        quote_target: dict | None = None,
     ) -> tuple[object, str]:
         if not text.strip():
             return None, "Tell me what you want me to do."
@@ -2927,6 +2928,12 @@ class MistralCommandTranslator:
         )
         intent = validate_intent(intent_payload)
         if intent:
+            if quote_target:
+                arguments = intent.setdefault("arguments", {})
+                if isinstance(arguments, dict):
+                    for key in ("target_type", "target_id"):
+                        if arguments.get(key) in (None, "") and quote_target.get(key) is not None:
+                            arguments[key] = quote_target[key]
             argument_error = _intent_argument_error(intent, mentioned_jids, text)
             if argument_error:
                 return None, argument_error
@@ -3501,6 +3508,31 @@ def register(client, config: dict) -> Callable:
             for resolved in resolved_mentions
             if resolved not in self_jids or explicit_bot_target
         ]
+        # A reply quoting a tracked reminder carries its assignment(s).
+        # Ground the planner's target deterministically from that quote
+        # (sender-filtered) instead of asking the model to guess it from
+        # generic reply text like "I've started the task".
+        quote_target = None
+        from features.neonize_policy import quoted_reminder_assignments
+        quoted_assignments = quoted_reminder_assignments(message)
+        sender_canonical = _resolve_lid(sender_jid)
+        if quoted_assignments and sender_canonical:
+            sender_candidates = [
+                item for item in quoted_assignments
+                if _resolve_lid(item.get("user_jid") or "") == sender_canonical
+            ]
+            if len(sender_candidates) == 1:
+                candidate = sender_candidates[0]
+                candidate_target_id = (
+                    candidate.get("task_id")
+                    if candidate.get("target_type") == "task"
+                    else candidate.get("event_id")
+                )
+                if candidate.get("target_type") in {"event", "task"} and candidate_target_id is not None:
+                    quote_target = {
+                        "target_type": candidate["target_type"],
+                        "target_id": candidate_target_id,
+                    }
         knowledge_context = build_knowledge_context(config, body)
         structured_translation = False
         compiled_steps: list[tuple[str | None, list[str], dict | None, dict | None]] = []
@@ -3527,6 +3559,7 @@ def register(client, config: dict) -> Callable:
                 visible_mentions,
                 knowledge_context,
                 attachment_context=attachment_context,
+                quote_target=quote_target,
             )
             if translation_error:
                 client.send_message(chat, f"⚠️ {public_text(translation_error, limit=240)}")

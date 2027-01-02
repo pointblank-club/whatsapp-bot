@@ -1717,7 +1717,7 @@ def execute_collection_mutation(
             members_list = subgroups[collection]
             display_names = _get_display_name_map(client, chat, members_list)
             mention_parts = [
-                f"@{public_text(display_names.get(jid, "member" if jid.endswith("@lid") else jid_user(jid)), limit=80)}"
+                f"@{public_text(display_names.get(jid, 'member' if jid.endswith('@lid') else jid_user(jid)), limit=80)}"
                 for jid in members_list
             ]
             text = f"*@{public_text(collection, limit=80)}* — {len(members_list)} member(s)\n\n" + "\n".join(f"  • {m}" for m in mention_parts)

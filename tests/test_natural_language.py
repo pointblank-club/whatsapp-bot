@@ -132,6 +132,32 @@ def test_mistral_returns_a_structured_capability_envelope():
     assert "capability" in http.calls[0][1]["json"]["messages"][0]["content"]
 
 
+def test_quote_target_hint_fills_missing_work_target():
+    http = FakeHttpClient(
+        FakeResponse({
+            "choices": [{"message": {"content":
+                '{"intent":{"capability":"work.start","arguments":{}},"clarification":""}'
+            }}]
+        })
+    )
+    translator = MistralCommandTranslator("secret", client=http)
+
+    intent, clarification = translator.translate(
+        "I've started the task", [], quote_target={"target_type": "task", "target_id": 3}
+    )
+
+    assert clarification == ""
+    assert intent == {
+        "capability": "work.start",
+        "arguments": {"target_type": "task", "target_id": 3},
+    }
+
+    # Without the hint, the same model response is still rejected.
+    intent, clarification = translator.translate("I've started the task", [])
+    assert intent is None
+    assert clarification == "work.start requires argument target"
+
+
 def test_gemini_provider_uses_native_endpoint_and_strips_thinking_trace():
     # Gemma's thinking mode emits a reasoning-trace part marked "thought":
     # true alongside the real answer part; only the non-thought parts should

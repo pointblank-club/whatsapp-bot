@@ -6,7 +6,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
-from db.auth import audit, gate, jid_user, normalize_jid
+from db.auth import audit, canonical_jid, gate, jid_user, normalize_jid
 from db.event_store import EventStore, validate_event_type_category
 from db.schema_store import FIELD_TYPES, SchemaStore
 from db.subgroup_store import SubgroupStore
@@ -434,7 +434,7 @@ def _resolve_admin_target(
     if len(rows) == 1:
         return rows[0]["user_jid"]
     if sender:
-        sender_user = jid_user(normalize_jid(sender))
+        sender_user = jid_user(canonical_jid(sender))
         own_row = next(
             (row for row in rows if jid_user(row["user_jid"]) == sender_user), None
         )

@@ -10,6 +10,7 @@ from features.neonize_policy import (
     allow_reply_to_source_chat,
     install_outbound_policy,
     is_reminder_reply,
+    quoted_reminder_assignments,
 )
 from features.text import encode_command_field, public_text, public_url, split_command_fields
 import pytest
@@ -148,6 +149,94 @@ def test_group_reminder_reply_is_recognized():
         ),
     )
     assert is_reminder_reply(reply)
+
+def test_dm_reminder_reply_on_lid_chat_matches_phone_record():
+    """A DM reminder recorded under the assignee's phone JID must still be
+            recognized when the quote-reply arrives on the @lid chat addressing
+            (canonical key via the LID->phone alias registry)."""
+    from db.work_store import _JID_ALIASES
+
+    class Response:
+        ID = "reminder-lid-1"
+
+    class Client:
+        def send_message(self, destination, text):
+            return Response()
+
+    client = Client()
+    install_outbound_policy(client, {"12345@g.us"})
+    _JID_ALIASES["55555"] = "99999"
+    try:
+        with allow_reminder_delivery("99999@s.whatsapp.net"):
+            client.send_message("99999@s.whatsapp.net", "reminder")
+
+        reply = SimpleNamespace(
+            Info=SimpleNamespace(
+                MessageSource=SimpleNamespace(Chat="55555@lid"),
+            ),
+            Message=SimpleNamespace(
+                extendedTextMessage=SimpleNamespace(
+                    contextInfo=SimpleNamespace(stanzaID="reminder-lid-1"),
+                ),
+            ),
+        )
+        assert is_reminder_reply(reply)
+        with allow_reminder_reply(reply):
+            client.send_message("55555@lid", "reply")
+    finally:
+        _JID_ALIASES.pop("55555", None)
+
+
+def test_quoted_reminder_assignments_round_trip_through_recorded_send():
+    """Assignments handed to allow_reminder_delivery are remembered under
+    the sent message ID and returned for a quote-reply in the same chat,
+    so NL resolution can ground its target instead of guessing."""
+    class Response:
+        ID = "group-assignments-1"
+
+    class Client:
+        def send_message(self, destination, text):
+            return Response()
+
+    client = Client()
+    install_outbound_policy(client, {"12345@g.us"})
+    assignments = [
+        {"assignment_id": 6, "target_type": "task", "task_id": 3,
+         "event_id": None, "user_jid": "99999@s.whatsapp.net"},
+        {"assignment_id": 7, "target_type": "task", "task_id": 3,
+         "event_id": None, "user_jid": "88888@s.whatsapp.net"},
+    ]
+    with allow_reminder_delivery("12345@g.us", assignments=assignments):
+        client.send_message("12345@g.us", "reminder")
+
+    reply = SimpleNamespace(
+        Info=SimpleNamespace(
+            MessageSource=SimpleNamespace(Chat="12345@g.us"),
+        ),
+        Message=SimpleNamespace(
+            extendedTextMessage=SimpleNamespace(
+                contextInfo=SimpleNamespace(stanzaID="group-assignments-1"),
+            ),
+        ),
+    )
+    assert is_reminder_reply(reply)
+    assert quoted_reminder_assignments(reply) == tuple(assignments)
+
+    # The recorded snapshot is a copy: later caller mutation cannot rewrite it.
+    assignments[0]["assignment_id"] = 999
+    assert quoted_reminder_assignments(reply)[0]["assignment_id"] == 6
+
+    untracked = SimpleNamespace(
+        Info=SimpleNamespace(
+            MessageSource=SimpleNamespace(Chat="12345@g.us"),
+        ),
+        Message=SimpleNamespace(
+            extendedTextMessage=SimpleNamespace(
+                contextInfo=SimpleNamespace(stanzaID="never-sent"),
+            ),
+        ),
+    )
+    assert quoted_reminder_assignments(untracked) == ()
 
 
 def test_allow_reply_to_source_chat_permits_replying_to_an_unconfigured_group():

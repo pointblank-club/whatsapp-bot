@@ -156,7 +156,12 @@ _DIRECT_AUTHORIZATION: ContextVar[dict[str, str]] = ContextVar(
 _REMINDER_SEND_ACTIVE: ContextVar[bool] = ContextVar(
     "pbbot_reminder_send_active", default=False
 )
-_REMINDER_MESSAGES: dict[str, tuple[str, float]] = {}
+# Assignments included in the reminder being sent right now. Captured by
+# _record_reminder_message() so a later quote-reply can resolve its target.
+_REMINDER_CONTEXT: ContextVar[tuple[dict, ...]] = ContextVar(
+    "pbbot_reminder_context", default=()
+)
+_REMINDER_MESSAGES: dict[str, tuple[str, float, tuple[dict, ...]]] = {}
 _REMINDER_LOCK = threading.Lock()
 _REMINDER_TTL_SECONDS = 7 * 24 * 60 * 60
 log = logging.getLogger(__name__)
@@ -184,8 +189,16 @@ def _reminder_key(value) -> str:
 
     Unlike ``_direct_key`` this accepts group chats too -- reminder replies
     need to be recognized in the reminder group, not just in DMs.
+    Direct chats canonicalize through known LID aliases, so a reminder
+    recorded under a phone JID matches a reply arriving on the @lid chat
+    (and vice versa). Unknown aliases keep their raw form (fail closed).
     """
-    return _jid_text(value)
+    jid = _jid_text(value)
+    if jid.endswith(("@s.whatsapp.net", "@lid")):
+        from db.auth import canonical_jid
+
+        return canonical_jid(jid)
+    return jid
 
 
 @contextmanager
@@ -203,14 +216,22 @@ def _allow_direct(destination, reason: str, *, key_fn=_direct_key):
 
 
 @contextmanager
-def allow_reminder_delivery(destination):
-    """Allow one explicitly scoped delivery for a reminder, DM or group."""
+def allow_reminder_delivery(destination, assignments=None):
+    """Allow one explicitly scoped delivery for a reminder, DM or group.
+
+    ``assignments`` is the reminder batch being sent; it is remembered with
+    the sent message ID so a later quote-reply can resolve its target.
+    """
     with _allow_direct(destination, "reminder"):
-        token = _REMINDER_SEND_ACTIVE.set(True)
+        active_token = _REMINDER_SEND_ACTIVE.set(True)
+        context_token = _REMINDER_CONTEXT.set(
+            tuple(dict(item) for item in assignments or ())
+        )
         try:
             yield
         finally:
-            _REMINDER_SEND_ACTIVE.reset(token)
+            _REMINDER_CONTEXT.reset(context_token)
+            _REMINDER_SEND_ACTIVE.reset(active_token)
 
 
 def _quoted_stanza_id(message) -> str:
@@ -270,10 +291,10 @@ def _record_reminder_message(response, destination) -> None:
     expires_at = time.monotonic() + _REMINDER_TTL_SECONDS
     with _REMINDER_LOCK:
         now = time.monotonic()
-        for stale_id, (_, expiry) in list(_REMINDER_MESSAGES.items()):
+        for stale_id, (_, expiry, *_assignments) in list(_REMINDER_MESSAGES.items()):
             if expiry <= now:
                 _REMINDER_MESSAGES.pop(stale_id, None)
-        _REMINDER_MESSAGES[message_id] = (key, expires_at)
+        _REMINDER_MESSAGES[message_id] = (key, expires_at, _REMINDER_CONTEXT.get())
 
 
 def reminder_reply_destination(message) -> str:
@@ -288,7 +309,7 @@ def reminder_reply_destination(message) -> str:
         reminder = _REMINDER_MESSAGES.get(stanza_id)
         if reminder is None:
             return ""
-        reminder_key, expires_at = reminder
+        reminder_key, expires_at, *_assignments = reminder
         if expires_at <= time.monotonic():
             _REMINDER_MESSAGES.pop(stanza_id, None)
             return ""
@@ -299,6 +320,32 @@ def reminder_reply_destination(message) -> str:
 
 def is_reminder_reply(message) -> bool:
     return bool(reminder_reply_destination(message))
+
+
+def quoted_reminder_assignments(message) -> tuple[dict, ...]:
+    """Assignments carried by the tracked reminder quoted by ``message``.
+
+    Returns ``()`` when the quote is not a live tracked reminder, the chat
+    does not match, or the reminder was sent without assignment context
+    (e.g. an escalation alert). Callers must still sender-filter these:
+    a team reminder legitimately lists other people's assignments too.
+    """
+    stanza_id = _quoted_stanza_id(message)
+    chat = _message_chat(message)
+    key = _reminder_key(chat)
+    if not stanza_id or not key:
+        return ()
+    with _REMINDER_LOCK:
+        reminder = _REMINDER_MESSAGES.get(stanza_id)
+        if reminder is None:
+            return ()
+        reminder_key, expires_at, *assignments = reminder
+        if expires_at <= time.monotonic():
+            _REMINDER_MESSAGES.pop(stanza_id, None)
+            return ()
+        if reminder_key != key:
+            return ()
+    return tuple(assignments[0]) if assignments else ()
 
 
 @contextmanager

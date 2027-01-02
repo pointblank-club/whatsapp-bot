@@ -37,6 +37,18 @@ def _make_neonize_jid(jid_str: str) -> Any:
     except Exception:
         return norm
 
+def _send_with_mentions(client, chat_jid, text, mention_jids=None):
+    """Send team-reminder text with real WhatsApp mentions.
+
+    Reuses the proven conversion in features.work._send: scan @phone
+    tokens, resolve display names/LIDs, attach
+    ContextInfo(mentionedJID=[...]), with plain-text fallback.
+    The import is local to avoid a db -> features import cycle at startup.
+    """
+    from features.work import _send
+
+    return _send(client, chat_jid, text, mention_jids=mention_jids)
+
 
 class ReminderStore:
     def __init__(self, session_factory: Callable[[], Session]) -> None:
@@ -351,8 +363,17 @@ class ReminderStore:
                 if not client or not hasattr(client, "send_message"):
                     raise RuntimeError("WhatsApp client is unavailable")
                 from features.neonize_policy import allow_reminder_delivery
-                with allow_reminder_delivery(destination):
-                    client.send_message(_make_neonize_jid(destination), msg)
+                with allow_reminder_delivery(destination, assignments=batch):
+                    if team_delivery:
+                        mention_jids = [item["user_jid"] for item in batch]
+                        _send_with_mentions(
+                            client,
+                            _make_neonize_jid(destination),
+                            msg,
+                            mention_jids=mention_jids
+                        )
+                    else:
+                        client.send_message(_make_neonize_jid(destination), msg)
                 sent_ok = True
                 err_detail = None
             except Exception as exc:

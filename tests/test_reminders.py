@@ -494,7 +494,13 @@ def test_three_assignees_on_task_use_configured_group(db_session_factory, remind
     client.send_message.assert_called_once()
     recipient = client.send_message.call_args[0][0]
     assert getattr(recipient, "Server", "") == "g.us"
-    assert "Team task" in client.send_message.call_args[0][1]
+    payload = client.send_message.call_args[0][1]
+    assert "Team task" in payload.extendedTextMessage.text
+    assert set(payload.extendedTextMessage.contextInfo.mentionedJID) == {
+        member_user.jid,
+        other.jid,
+        third.jid,
+    }
     assert all(item["channel"] == "whatsapp-group" for item in reminder_store.get_history(limit=10))
 
 
